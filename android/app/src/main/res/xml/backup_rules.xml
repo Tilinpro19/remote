@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Tokens de emparejamiento y huellas TLS no deben restaurarse en otro dispositivo. -->
+<!-- Tokens de emparejamiento, claves RSA privadas y huellas TLS no deben respaldarse en la nube. -->
 <full-backup-content>
     <exclude domain="database" path="remote.db" />
     <exclude domain="database" path="remote.db-wal" />
     <exclude domain="database" path="remote.db-shm" />
+    <exclude domain="file" path="atv_client_identity.p12" />
+    <exclude domain="file" path="adb_key.pk8" />
+    <exclude domain="file" path="client_installation_id" />
 </full-backup-content>

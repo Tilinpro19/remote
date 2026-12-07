@@ -3,6 +3,7 @@ package com.universalremote.adapters.tizen
 import com.universalremote.adapters.common.SuspendWebSocket
 import com.universalremote.adapters.common.TofuTrustManager
 import com.universalremote.core.di.LanHttpClient
+import com.universalremote.core.security.ClientInstallationId
 import com.universalremote.domain.adapter.AdapterEvent
 import com.universalremote.domain.adapter.RemoteAdapter
 import com.universalremote.domain.model.ConnectionState
@@ -52,6 +53,7 @@ class TizenAdapter @AssistedInject constructor(
     @Assisted initialProfile: DeviceProfile,
     @LanHttpClient private val lanClient: OkHttpClient,
     private val wakeOnLan: WakeOnLanSender,
+    private val clientIdentity: ClientInstallationId,
 ) : RemoteAdapter {
 
     private val lan: DeviceTransport.Lan = initialProfile.transport as? DeviceTransport.Lan
@@ -64,7 +66,7 @@ class TizenAdapter @AssistedInject constructor(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
-    private val _events = MutableSharedFlow<AdapterEvent>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val _events = MutableSharedFlow<AdapterEvent>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val events: SharedFlow<AdapterEvent> = _events.asSharedFlow()
 
     override val capabilities: Set<RemoteCapability> = RemoteCapability.entries.toSet() - RemoteCapability.DEEP_LINK
@@ -154,8 +156,13 @@ class TizenAdapter @AssistedInject constructor(
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .build()
-            val ws = SuspendWebSocket.open(client, channelUrl())
+            val (ws, activePort) = openBestChannel(client)
             socket = ws
+            if (activePort != lan.port) {
+                val upgraded = profile.copy(transport = lan.copy(port = activePort))
+                profile = upgraded
+                _events.tryEmit(AdapterEvent.ProfileUpdated(upgraded))
+            }
             authorized = CompletableDeferred()
             readerJob = scope.launch { readLoop(ws) }
 
@@ -175,15 +182,39 @@ class TizenAdapter @AssistedInject constructor(
         }
     }
 
-    private fun channelUrl(): String {
-        val secure = lan.port != LEGACY_PORT
+    /**
+     * Prioriza siempre `wss://:8002` (TLS + token persistente). Si el perfil tenía guardado el
+     * puerto legado 8001, intenta primero 8002 y sólo cae a 8001 si el TV no acepta TLS.
+     */
+    private suspend fun openBestChannel(client: OkHttpClient): Pair<SuspendWebSocket, Int> {
+        val preferredPorts = when (lan.port) {
+            LEGACY_PORT -> listOf(SECURE_PORT, LEGACY_PORT)
+            SECURE_PORT -> if (profile.pairingToken == null) listOf(SECURE_PORT, LEGACY_PORT) else listOf(SECURE_PORT)
+            else -> listOf(lan.port)
+        }
+        var lastError: Throwable? = null
+        for (port in preferredPorts) {
+            try {
+                val ws = SuspendWebSocket.open(client, channelUrl(port))
+                return ws to port
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw lastError ?: RemoteError.Unreachable(lan.host)
+    }
+
+    private fun channelUrl(port: Int = lan.port): String {
+        val secure = port != LEGACY_PORT
         // OkHttp sólo construye URLs http(s); el WebSocket acepta ambas y las traduce a ws(s).
         val url = HttpUrl.Builder()
             .scheme(if (secure) "https" else "http")
             .host(lan.host)
-            .port(lan.port)
+            .port(port)
             .addPathSegments("api/v2/channels/samsung.remote.control")
-            .addQueryParameter("name", Base64.getEncoder().encodeToString(CLIENT_NAME.toByteArray()))
+            .addQueryParameter("name", Base64.getEncoder().encodeToString(clientIdentity.tizenClientName.toByteArray()))
         profile.pairingToken?.let { url.addQueryParameter("token", it) }
         return url.build().toString()
     }
@@ -203,6 +234,7 @@ class TizenAdapter @AssistedInject constructor(
         when (message.optString("event")) {
             "ms.channel.connect" -> {
                 val token = message.optJSONObject("data")?.optString("token")?.takeIf { it.isNotEmpty() }
+                    ?: message.optString("token").takeIf { it.isNotEmpty() }
                 val updated = profile.copy(
                     pairingToken = token ?: profile.pairingToken,
                     pinnedCertificateSha256 = trust.seenFingerprint ?: profile.pinnedCertificateSha256,
@@ -274,7 +306,7 @@ class TizenAdapter @AssistedInject constructor(
 
     private companion object {
         const val LEGACY_PORT = 8001
-        const val CLIENT_NAME = "UniversalRemote"
+        const val SECURE_PORT = 8002
         const val AUTH_FAST_PATH_MS = 3_000L
         const val WAKE_POLL_ATTEMPTS = 20
         const val WAKE_POLL_INTERVAL_MS = 1_000L

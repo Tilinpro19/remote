@@ -1,0 +1,20 @@
+[package]
+name = "remote-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+name = "remote_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+remote-core = { path = "../remote-core" }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+uniffi = { version = "0.28", features = ["cli"] }
+serde_json = "1"

@@ -72,6 +72,7 @@ val CyberTypography = Typography(
         fontSize = 13.sp,
         lineHeight = 16.sp,
         letterSpacing = 0.04.sp,
+        fontFeatureSettings = "tnum",
         color = CyberColors.OnSurface,
     ),
     labelMedium = TextStyle(
@@ -80,6 +81,7 @@ val CyberTypography = Typography(
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.05.sp,
+        fontFeatureSettings = "tnum",
         color = CyberColors.OnSurfaceVariant,
     ),
     labelSmall = TextStyle(
@@ -88,6 +90,7 @@ val CyberTypography = Typography(
         fontSize = 10.sp,
         lineHeight = 12.sp,
         letterSpacing = 0.08.sp,
+        fontFeatureSettings = "tnum",
         color = CyberColors.OnSurfaceVariant,
     ),
 )

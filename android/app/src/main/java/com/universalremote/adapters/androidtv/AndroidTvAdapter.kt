@@ -87,6 +87,9 @@ class AndroidTvAdapter @AssistedInject constructor(
     @Volatile
     private var isOn = true
 
+    @Volatile
+    private var wakingInProgress = false
+
     private class PairingSession(val socket: SSLSocket, val trust: TofuTrustManager)
 
     /** Sin puntero nativo en el protocolo: el touchpad se traduce a pasos de D-pad. */
@@ -210,19 +213,35 @@ class AndroidTvAdapter @AssistedInject constructor(
                 return
             }
             probe(lan.port)
-            try {
-                openRemote()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                // El TCP respondió (sonda previa): un rechazo TLS o un cierre inmediato significa que
-                // el TV ya no reconoce el certificado → se pide el PIN en vez de mostrar el error.
-                if (t is SSLException || t is EOFException || t is SessionRejected) {
+            var lastTransient: Throwable? = null
+            val maxAttempts = if (wakingInProgress) 1 else TRANSIENT_RETRIES
+            for (attempt in 1..maxAttempts) {
+                try {
+                    openRemote()
+                    lastTransient = null
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    val isAuthOrTransient = t is SSLException || t is EOFException || t is SessionRejected
+                    if (!isAuthOrTransient) throw t
                     closeRemote()
-                    startPairing()
-                    return
+                    lastTransient = t
+                    if (wakingInProgress) {
+                        // Durante el arranque tras Wake-on-LAN el servicio TLS puede cortar
+                        // conexiones antes de inicializar: no invalidar ni pedir PIN aún.
+                        throw t
+                    }
+                    if (attempt < maxAttempts) {
+                        delay(TRANSIENT_BACKOFF_MS * attempt)
+                    }
                 }
-                throw t
+            }
+            if (lastTransient != null) {
+                // Tras los reintentos con backoff, el TV sigue rechazando el certificado: pedir PIN.
+                closeRemote()
+                startPairing()
+                return
             }
         } catch (e: CancellationException) {
             closeRemote()
@@ -366,10 +385,15 @@ class AndroidTvAdapter @AssistedInject constructor(
             _state.value = ConnectionState.Waking
             wakeOnLan.wake(mac, lastKnownHost = lan.host)
         }
-        repeat(WAKE_POLL_ATTEMPTS) {
-            delay(WAKE_POLL_INTERVAL_MS)
-            _state.value = ConnectionState.Idle
-            if (runCatching { connectLocked() }.isSuccess) return
+        wakingInProgress = true
+        try {
+            repeat(WAKE_POLL_ATTEMPTS) {
+                delay(WAKE_POLL_INTERVAL_MS)
+                _state.value = ConnectionState.Idle
+                if (runCatching { connectLocked() }.isSuccess) return
+            }
+        } finally {
+            wakingInProgress = false
         }
         throw RemoteError.Timeout()
     }
@@ -404,6 +428,8 @@ class AndroidTvAdapter @AssistedInject constructor(
         /** El TV envía un ping cada ~5 s; sin tráfico en 20 s la sesión se da por caída. */
         const val READ_TIMEOUT_MS = 20_000
         const val READY_TIMEOUT_MS = 5_000L
+        const val TRANSIENT_RETRIES = 3
+        const val TRANSIENT_BACKOFF_MS = 600L
         const val WAKE_POLL_ATTEMPTS = 20
         const val WAKE_POLL_INTERVAL_MS = 1_000L
     }

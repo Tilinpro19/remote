@@ -1,6 +1,7 @@
 package com.universalremote.adapters.firetv
 
 import android.content.Context
+import com.universalremote.core.security.SecretVault
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.KeyFactory
@@ -21,6 +22,7 @@ import javax.inject.Singleton
 @Singleton
 class AdbKeyStore @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val vault: SecretVault,
 ) {
     private var cached: KeyPair? = null
 
@@ -28,26 +30,37 @@ class AdbKeyStore @Inject constructor(
     fun keyPair(): KeyPair {
         cached?.let { return it }
         val file = File(context.filesDir, FILE_NAME)
-        val loaded = runCatching { if (file.exists()) read(file) else null }.getOrNull() ?: generate(file)
+        val loaded = runCatching { vault.readEncryptedFile(file)?.let(::readBytes) }.getOrNull() ?: generate(file)
         cached = loaded
         return loaded
     }
 
-    private fun read(file: File): KeyPair {
+    /** Exporta el PKCS#8 en memoria para incluirlo en un [com.universalremote.core.security.PortableKeyBundle]. */
+    @Synchronized
+    fun exportRawBytes(): ByteArray {
+        val pair = keyPair()
+        return pair.private.encoded
+    }
+
+    /** Importa un PKCS#8 RSA validado y lo persiste cifrado con [SecretVault]. */
+    @Synchronized
+    fun importRawBytes(pkcs8Bytes: ByteArray) {
+        val pair = readBytes(pkcs8Bytes)
+        val file = File(context.filesDir, FILE_NAME)
+        vault.writeEncryptedFile(file, pkcs8Bytes)
+        cached = pair
+    }
+
+    private fun readBytes(bytes: ByteArray): KeyPair {
         val factory = KeyFactory.getInstance("RSA")
-        val private = factory.generatePrivate(PKCS8EncodedKeySpec(file.readBytes())) as RSAPrivateCrtKey
+        val private = factory.generatePrivate(PKCS8EncodedKeySpec(bytes)) as RSAPrivateCrtKey
         val public = factory.generatePublic(RSAPublicKeySpec(private.modulus, private.publicExponent))
         return KeyPair(public, private)
     }
 
     private fun generate(file: File): KeyPair {
         val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(KEY_BITS, SecureRandom()) }.generateKeyPair()
-        val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-        tmp.writeBytes(pair.private.encoded)
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            tmp.renameTo(file)
-        }
+        vault.writeEncryptedFile(file, pair.private.encoded)
         return pair
     }
 

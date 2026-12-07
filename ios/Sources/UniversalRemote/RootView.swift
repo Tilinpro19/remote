@@ -2,17 +2,69 @@
 import RemoteCore
 import SwiftUI
 
-/// Punto de montaje de las pantallas ya diseñadas (escáner híbrido, mando sencillo, mando pro,
-/// WoL/IRDB, validación de emparejamiento). Cada pantalla obtiene el gestor con
-/// `@Environment(RemoteControllerManager.self)` y llama, por ejemplo, a:
-///
-/// - `remote.send(.volumeUp)` / `remote.send(wireName: "CMD_DPAD_CENTER")`
-/// - `remote.touchpadBegan/Moved/Ended(x:y:)` desde un `DragGesture(minimumDistance: 0)`
-/// - `remote.startDiscovery()` y `remote.pair(with:)` en el escáner
-/// - observa `remote.connectionState`, `remote.lastError` y `remote.keyboardRequest`
+/// Punto de montaje principal *Tactile Cyber-Remote* para iOS:
+/// Escáner híbrido, Mando Adaptativo/Pro, Protocolos WoL/Telemetría y Validación de emparejamiento.
 struct RootView: View {
+    @Environment(RemoteControllerManager.self) private var remote
+    @State private var selectedTab = 0
+    @State private var keyboardText = ""
+
     var body: some View {
-        EmptyView()
+        TabView(selection: $selectedTab) {
+            RemoteControlView()
+                .tabItem {
+                    Label("Mando", systemImage: "av.remote.fill")
+                }
+                .tag(0)
+
+            DiscoveryScannerView()
+                .tabItem {
+                    Label("Dispositivos", systemImage: "dot.radiowaves.left.and.right")
+                }
+                .tag(1)
+
+            ProtocolsAndToolsView()
+                .tabItem {
+                    Label("Protocolos", systemImage: "waveform.path.ecg")
+                }
+                .tag(2)
+        }
+        .tint(CyberTheme.laserCyan)
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: pairingBinding) {
+            if case let .awaitingPairing(request) = remote.connectionState {
+                PairingValidationSheet(request: request)
+                    .presentationDetents([.medium])
+            }
+        }
+        .alert("Teclado del TV", isPresented: keyboardBinding) {
+            TextField("Escribe texto…", text: $keyboardText)
+            Button("Enviar") {
+                remote.submitText(keyboardText)
+                keyboardText = ""
+                remote.dismissKeyboard()
+            }
+            Button("Cancelar", role: .cancel) {
+                remote.dismissKeyboard()
+            }
+        }
+    }
+
+    private var pairingBinding: Binding<Bool> {
+        Binding(
+            get: {
+                if case .awaitingPairing = remote.connectionState { return true }
+                return false
+            },
+            set: { _ in }
+        )
+    }
+
+    private var keyboardBinding: Binding<Bool> {
+        Binding(
+            get: { remote.keyboardRequest != nil },
+            set: { if !$0 { remote.dismissKeyboard() } }
+        )
     }
 }
 #endif

@@ -47,12 +47,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.universalremote.R
 import com.universalremote.domain.model.ConnectionState
+import com.universalremote.domain.model.DeviceKind
 import com.universalremote.domain.model.DeviceProfile
+import com.universalremote.domain.model.DeviceTransport
 import com.universalremote.presentation.theme.CyberColors
+import com.universalremote.presentation.theme.CyberTheme
 
 @Composable
 fun CyberTelemetryHeader(
@@ -65,6 +69,7 @@ fun CyberTelemetryHeader(
     onDeviceClick: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 0.4f,
@@ -147,7 +152,10 @@ fun CyberTelemetryHeader(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(top = 1.dp),
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { diagnosticsOpen = true },
                         ) {
                             Box(
                                 modifier = Modifier
@@ -158,10 +166,10 @@ fun CyberTelemetryHeader(
                             )
                             Text(
                                 text = "$statusText • $subtitle",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isConnected) CyberColors.Tertiary else CyberColors.OnSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 11.sp,
+                                    color = if (isConnected) CyberColors.Tertiary else CyberColors.OnSurfaceVariant,
+                                ),
                                 maxLines = 1,
                             )
                         }
@@ -173,11 +181,11 @@ fun CyberTelemetryHeader(
                 // Chip accesible del equipo actual: con varios TVs abre el selector rápido.
                 Box {
                     Surface(
-                        color = if (isConnected) CyberColors.LaserCyan.copy(alpha = 0.12f) else CyberColors.SurfaceContainerHigh,
+                        color = if (isConnected) CyberColors.LaserCyan.copy(alpha = 0.12f) else CyberColors.SurfaceElevation,
                         shape = RoundedCornerShape(20.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (isConnected) CyberColors.LaserCyan.copy(alpha = 0.4f) else CyberColors.OutlineVariant.copy(alpha = 0.3f),
+                            if (isConnected) CyberColors.accentRimBrush(CyberColors.LaserCyan) else CyberColors.RimBorderBrush,
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -238,5 +246,30 @@ fun CyberTelemetryHeader(
                     .background(CyberColors.OutlineVariant.copy(alpha = 0.2f)),
             )
         }
+    }
+
+    if (diagnosticsOpen) {
+        TelemetryDiagnosticsSheet(
+            activeDevice = activeDevice,
+            connectionState = connectionState,
+            onDismiss = { diagnosticsOpen = false },
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0A0E17)
+@Composable
+private fun CyberTelemetryHeaderPreview() {
+    CyberTheme {
+        CyberTelemetryHeader(
+            subtitle = "Samsung QN90C · LAN",
+            activeDevice = DeviceProfile(
+                name = "Sala TV",
+                kind = DeviceKind.SAMSUNG_TIZEN,
+                transport = DeviceTransport.Lan("192.168.1.50", 8002),
+            ),
+            connectionState = ConnectionState.Connected,
+            poweredOn = true,
+        )
     }
 }

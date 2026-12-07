@@ -21,3 +21,5 @@ ios/DerivedData/
 # Sistema y temporales
 .DS_Store
 Thumbs.db
+
+core/target/

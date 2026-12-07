@@ -3,6 +3,7 @@ package com.universalremote.adapters.webos
 import com.universalremote.adapters.common.SuspendWebSocket
 import com.universalremote.adapters.common.TofuTrustManager
 import com.universalremote.core.di.LanHttpClient
+import com.universalremote.core.security.ClientInstallationId
 import com.universalremote.domain.adapter.AdapterEvent
 import com.universalremote.domain.adapter.RemoteAdapter
 import com.universalremote.domain.adapter.nullOnFailure
@@ -56,6 +57,7 @@ class WebOsAdapter @AssistedInject constructor(
     @Assisted initialProfile: DeviceProfile,
     @LanHttpClient private val lanClient: OkHttpClient,
     private val wakeOnLan: WakeOnLanSender,
+    private val clientIdentity: ClientInstallationId,
 ) : RemoteAdapter {
 
     private val lan: DeviceTransport.Lan = initialProfile.transport as? DeviceTransport.Lan
@@ -68,7 +70,7 @@ class WebOsAdapter @AssistedInject constructor(
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
-    private val _events = MutableSharedFlow<AdapterEvent>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val _events = MutableSharedFlow<AdapterEvent>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val events: SharedFlow<AdapterEvent> = _events.asSharedFlow()
 
     override val capabilities: Set<RemoteCapability> = RemoteCapability.entries.toSet() - RemoteCapability.DEEP_LINK
@@ -374,6 +376,7 @@ class WebOsAdapter @AssistedInject constructor(
                 JSONObject()
                     .put("manifestVersion", 1)
                     .put("appVersion", "1.0")
+                    .put("id", clientIdentity.webOsAppId)
                     .put("permissions", JSONArray(PERMISSIONS)),
             )
         profile.pairingToken?.let { payload.put("client-key", it) }

@@ -7,6 +7,8 @@ data class DiscoveredDevice(
     val kind: DeviceKind?,
     val port: Int?,
     val model: String? = null,
+    val macAddress: String? = null,
+    val serialNumber: String? = null,
     /** Identificador estable anunciado (USN SSDP o nombre de servicio mDNS). */
     val serviceIds: Set<String> = emptySet(),
     val sources: Set<Source> = emptySet(),

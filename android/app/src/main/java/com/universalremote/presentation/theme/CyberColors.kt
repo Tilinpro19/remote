@@ -1,9 +1,13 @@
 package com.universalremote.presentation.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
 object CyberColors {
-    // Base Surfaces (Tactile obsidian & cold slate)
+    // Base Surfaces (Tactile obsidian & cold slate — DESIGN.md)
+    val CanvasBase = Color(0xFF0B0F17)
+    val SurfaceElevation = Color(0xFF131B26)
+    val WellRecessed = Color(0xFF0D131C)
     val Surface = Color(0xFF0F131C)
     val SurfaceDim = Color(0xFF0F131C)
     val SurfaceBright = Color(0xFF353942)
@@ -68,4 +72,21 @@ object CyberColors {
     val RemoteGreen = Color(0xFF66BB6A)
     val RemoteYellow = Color(0xFFFFCA28)
     val RemoteBlue = Color(0xFF42A5F5)
+
+    // Precision Optic Glass: borde direccional 1px (rgba(255,255,255,0.18) -> 0.02)
+    val RimBorderBrush: Brush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.18f),
+            Color.White.copy(alpha = 0.06f),
+            Color.White.copy(alpha = 0.02f),
+        ),
+    )
+
+    fun accentRimBrush(accent: Color): Brush = Brush.linearGradient(
+        colors = listOf(
+            accent.copy(alpha = 0.45f),
+            accent.copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.03f),
+        ),
+    )
 }

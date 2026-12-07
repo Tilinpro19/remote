@@ -70,6 +70,8 @@ dependencies {
     // UI existente (Compose); aquí sólo se declaran las dependencias de enlace con el ViewModel.
     implementation(platform("androidx.compose:compose-bom:2025.08.00"))
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.material3:material3")
     // PowerSettingsNew, FastRewind, FastForward, Pause (R8 elimina los iconos no usados en release).
     implementation("androidx.compose.material:material-icons-extended")

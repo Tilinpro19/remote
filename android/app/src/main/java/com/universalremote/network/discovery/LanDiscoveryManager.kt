@@ -166,14 +166,16 @@ class LanDiscoveryManager @Inject constructor(
                 val location = response.location
                 if (location != null && describedLocations.add(location)) {
                     launch {
-                        fetchDescription(location)?.let { (friendlyName, model) ->
+                        fetchDescription(location)?.let { desc ->
                             publish(
                                 DiscoveredDevice(
                                     host = response.host,
-                                    name = friendlyName ?: defaultName(kind, response.host),
+                                    name = desc.friendlyName ?: defaultName(kind, response.host),
                                     kind = kind,
                                     port = null,
-                                    model = model,
+                                    model = desc.model,
+                                    serialNumber = desc.serialNumber,
+                                    serviceIds = setOfNotNull(response.usn, desc.udn),
                                     sources = setOf(DiscoveredDevice.Source.SSDP),
                                 ),
                             )
@@ -214,8 +216,15 @@ class LanDiscoveryManager @Inject constructor(
         return cm.allNetworks.firstOrNull { it.isLan() }
     }
 
-    /** Lee `friendlyName` y `modelName` del descriptor UPnP (Roku lo sirve en `LOCATION`). */
-    private fun fetchDescription(location: String): Pair<String?, String?>? = try {
+    private data class UpnpDescription(
+        val friendlyName: String?,
+        val model: String?,
+        val serialNumber: String?,
+        val udn: String?,
+    )
+
+    /** Lee `friendlyName`, `modelName`, `serialNumber` y `UDN` del descriptor UPnP. */
+    private fun fetchDescription(location: String): UpnpDescription? = try {
         val request = Request.Builder().url(location).get().build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
@@ -223,15 +232,19 @@ class LanDiscoveryManager @Inject constructor(
             val parser = Xml.newPullParser().apply { setInput(body, null) }
             var friendlyName: String? = null
             var model: String? = null
+            var serialNumber: String? = null
+            var udn: String? = null
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.eventType != XmlPullParser.START_TAG) continue
                 when (parser.name) {
                     "friendlyName" -> if (friendlyName == null) friendlyName = parser.nextText().trim().ifEmpty { null }
                     "modelName" -> if (model == null) model = parser.nextText().trim().ifEmpty { null }
+                    "serialNumber" -> if (serialNumber == null) serialNumber = parser.nextText().trim().ifEmpty { null }
+                    "UDN" -> if (udn == null) udn = parser.nextText().trim().ifEmpty { null }
                 }
-                if (friendlyName != null && model != null) break
+                if (friendlyName != null && model != null && serialNumber != null && udn != null) break
             }
-            friendlyName to model
+            UpnpDescription(friendlyName, model, serialNumber, udn)
         }
     } catch (e: Exception) {
         // URL inválida, IOException o XML malformado: el equipo sigue siendo válido sin nombre amigable.
@@ -360,7 +373,9 @@ class LanDiscoveryManager @Inject constructor(
             kind = kind,
             port = kind?.defaultControlPort ?: info.port.takeIf { it > 0 },
             model = txt("md"),
-            serviceIds = setOfNotNull(info.serviceName?.let { "${info.serviceType}/$it" }),
+            macAddress = txt("bt") ?: txt("mac"),
+            serialNumber = txt("id") ?: txt("sn"),
+            serviceIds = setOfNotNull(info.serviceName?.let { "${info.serviceType}/$it" }, txt("id")),
             sources = setOf(DiscoveredDevice.Source.MDNS),
         )
     }
@@ -414,6 +429,8 @@ internal fun DiscoveredDevice.mergeWith(other: DiscoveredDevice): DiscoveredDevi
         kind = mergedKind,
         port = if (mergedKind != kind) other.port ?: port else port ?: other.port,
         model = model ?: other.model,
+        macAddress = macAddress ?: other.macAddress,
+        serialNumber = serialNumber ?: other.serialNumber,
         serviceIds = serviceIds + other.serviceIds,
         sources = sources + other.sources,
     )

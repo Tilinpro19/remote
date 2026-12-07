@@ -7,6 +7,7 @@ import com.universalremote.domain.adapter.RemoteAdapterFactory
 import com.universalremote.domain.model.ConnectionState
 import com.universalremote.domain.model.DeviceProfile
 import com.universalremote.domain.model.DeviceTransport
+import com.universalremote.domain.model.MacAddress
 import com.universalremote.domain.model.RemoteCapability
 import com.universalremote.domain.model.RemoteCommand
 import com.universalremote.domain.model.RemoteError
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -51,12 +53,30 @@ sealed interface ControllerEvent {
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
-class RemoteControllerManager @Inject constructor(
+class RemoteControllerManager private constructor(
     private val adapterFactory: RemoteAdapterFactory,
     private val deviceRepository: DeviceRepository,
     private val preferences: SessionPreferences,
-    @ApplicationScope private val scope: CoroutineScope,
+    private val scope: CoroutineScope,
+    private val backgroundGraceMs: Long,
 ) {
+    @Inject
+    constructor(
+        adapterFactory: RemoteAdapterFactory,
+        deviceRepository: DeviceRepository,
+        preferences: SessionPreferences,
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(adapterFactory, deviceRepository, preferences, scope, DEFAULT_BACKGROUND_GRACE_MS)
+
+    /** Constructor auxiliar para pruebas que requieren controlar el período de gracia. */
+    internal constructor(
+        adapterFactory: RemoteAdapterFactory,
+        deviceRepository: DeviceRepository,
+        preferences: SessionPreferences,
+        scope: CoroutineScope,
+        backgroundGraceMs: Long,
+        @Suppress("UNUSED_PARAMETER") forTest: Unit,
+    ) : this(adapterFactory, deviceRepository, preferences, scope, backgroundGraceMs)
     private val sessionMutex = Mutex()
     private val activeAdapter = MutableStateFlow<RemoteAdapter?>(null)
     private val _activeDevice = MutableStateFlow<DeviceProfile?>(null)
@@ -75,6 +95,7 @@ class RemoteControllerManager @Inject constructor(
     )
 
     private var adapterJobs: Job? = null
+    private var backgroundDisconnectJob: Job? = null
 
     @Volatile
     private var isForeground = false
@@ -130,17 +151,30 @@ class RemoteControllerManager @Inject constructor(
     }
 
     /**
-     * El equipo cambió de IP (DHCP): se persiste la nueva y, si es el activo, se recrea su adaptador
-     * (el host se fija al construirlo) y se reconecta.
+     * El equipo cambió de IP (DHCP): se persiste la nueva preservando `pairingToken` y
+     * `pinnedCertificateSha256`, y si es el activo se recrea su adaptador y se reconecta.
      */
-    suspend fun relocate(profileId: String, host: String) {
+    suspend fun relocate(
+        profileId: String,
+        host: String,
+        macAddress: MacAddress? = null,
+        serialNumber: String? = null,
+    ) {
         sessionMutex.withLock {
             val profile = deviceRepository.get(profileId) ?: return
             val lan = profile.transport as? DeviceTransport.Lan ?: return
-            if (lan.host == host) return
-            val updated = profile.copy(transport = lan.copy(host = host))
+            val resolvedMac = profile.macAddress ?: macAddress
+            val resolvedSerial = profile.serialNumber ?: serialNumber
+            if (lan.host == host && resolvedMac == profile.macAddress && resolvedSerial == profile.serialNumber) return
+            val updated = profile.copy(
+                transport = lan.copy(host = host),
+                macAddress = resolvedMac,
+                serialNumber = resolvedSerial,
+            )
             deviceRepository.upsert(updated)
-            if (_activeDevice.value?.id == profileId) switchTo(updated)
+            if (_activeDevice.value?.id == profileId) {
+                if (lan.host != host) switchTo(updated) else _activeDevice.value = updated
+            }
         }
     }
 
@@ -166,13 +200,27 @@ class RemoteControllerManager @Inject constructor(
 
     fun onForeground() {
         isForeground = true
-        activeAdapter.value?.let { connectInBackground(it, autoWake = true) }
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = null
+        activeAdapter.value?.let { adapter ->
+            if (!adapter.state.value.isConnected) {
+                connectInBackground(adapter, autoWake = true)
+            }
+        }
     }
 
+    /**
+     * Espera un período de gracia antes de cerrar el socket activo para que cambios rápidos de
+     * app o notificaciones no fuercen reconexiones ni re-autenticaciones innecesarias.
+     */
     fun onBackground() {
         isForeground = false
-        scope.launch {
+        backgroundDisconnectJob?.cancel()
+        backgroundDisconnectJob = scope.launch {
+            if (backgroundGraceMs > 0L) delay(backgroundGraceMs)
+            if (isForeground) return@launch
             sessionMutex.withLock {
+                if (isForeground) return@withLock
                 activeAdapter.value?.let { adapter ->
                     runCatching { adapter.disconnect() }
                 }
@@ -328,5 +376,6 @@ class RemoteControllerManager @Inject constructor(
         const val CONNECT_TIMEOUT_MS = 10_000L
         const val RECONNECT_TIMEOUT_MS = 6_000L
         const val COMMAND_TIMEOUT_MS = 2_000L
+        const val DEFAULT_BACKGROUND_GRACE_MS = 20_000L
     }
 }

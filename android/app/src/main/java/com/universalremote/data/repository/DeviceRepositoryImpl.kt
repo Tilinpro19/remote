@@ -1,5 +1,6 @@
 package com.universalremote.data.repository
 
+import com.universalremote.core.security.SecretVault
 import com.universalremote.data.local.DeviceDao
 import com.universalremote.data.local.DeviceEntity
 import com.universalremote.domain.model.DeviceKind
@@ -15,16 +16,17 @@ import kotlinx.coroutines.flow.map
 @Singleton
 class DeviceRepositoryImpl @Inject constructor(
     private val dao: DeviceDao,
+    private val vault: SecretVault,
 ) : DeviceRepository {
 
     override fun observeDevices(): Flow<List<DeviceProfile>> =
-        dao.observeAll().map { rows -> rows.mapNotNull { it.toDomainOrNull() } }
+        dao.observeAll().map { rows -> rows.mapNotNull { it.toDomainOrNull(vault) } }
 
-    override suspend fun get(id: String): DeviceProfile? = dao.get(id)?.toDomainOrNull()
+    override suspend fun get(id: String): DeviceProfile? = dao.get(id)?.toDomainOrNull(vault)
 
     override suspend fun upsert(profile: DeviceProfile) {
         val createdAt = dao.get(profile.id)?.createdAt ?: System.currentTimeMillis()
-        dao.upsert(profile.toEntity(createdAt))
+        dao.upsert(profile.toEntity(createdAt, vault))
     }
 
     override suspend fun delete(id: String) = dao.delete(id)
@@ -35,7 +37,7 @@ private const val TRANSPORT_IR = "IR"
 private const val TRANSPORT_BT = "BT"
 
 /** Filas corruptas o de versiones futuras se ignoran en lugar de tumbar la lista completa. */
-private fun DeviceEntity.toDomainOrNull(): DeviceProfile? {
+private fun DeviceEntity.toDomainOrNull(vault: SecretVault): DeviceProfile? {
     val kind = runCatching { DeviceKind.valueOf(kind) }.getOrNull() ?: return null
     val transport = when (transportType) {
         TRANSPORT_LAN -> DeviceTransport.Lan(host ?: return null, port ?: kind.defaultControlPort ?: return null)
@@ -51,13 +53,13 @@ private fun DeviceEntity.toDomainOrNull(): DeviceProfile? {
         macAddress = macAddress?.let(MacAddress::parse),
         model = model,
         serialNumber = serialNumber,
-        pairingToken = pairingToken,
+        pairingToken = pairingToken?.let { runCatching { vault.decryptString(it) }.getOrDefault(it) },
         pinnedCertificateSha256 = pinnedCertificateSha256,
         lastConnectedAt = lastConnectedAt,
     )
 }
 
-private fun DeviceProfile.toEntity(createdAt: Long): DeviceEntity {
+private fun DeviceProfile.toEntity(createdAt: Long, vault: SecretVault): DeviceEntity {
     val lan = transport as? DeviceTransport.Lan
     val ir = transport as? DeviceTransport.Infrared
     val bt = transport as? DeviceTransport.Bluetooth
@@ -78,7 +80,7 @@ private fun DeviceProfile.toEntity(createdAt: Long): DeviceEntity {
         macAddress = macAddress?.value,
         model = model,
         serialNumber = serialNumber,
-        pairingToken = pairingToken,
+        pairingToken = pairingToken?.let(vault::encryptString),
         pinnedCertificateSha256 = pinnedCertificateSha256,
         lastConnectedAt = lastConnectedAt,
         createdAt = createdAt,

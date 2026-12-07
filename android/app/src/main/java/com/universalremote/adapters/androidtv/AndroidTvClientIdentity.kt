@@ -2,7 +2,9 @@ package com.universalremote.adapters.androidtv
 
 import android.content.Context
 import com.universalremote.adapters.common.TofuTrustManager
+import com.universalremote.core.security.SecretVault
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.math.BigInteger
@@ -40,6 +42,7 @@ import javax.net.ssl.X509ExtendedKeyManager
 @Singleton
 class AndroidTvClientIdentity @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val vault: SecretVault,
 ) {
     private var cached: Pair<X509Certificate, PrivateKey>? = null
 
@@ -52,17 +55,34 @@ class AndroidTvClientIdentity @Inject constructor(
         return arrayOf(SingleKeyManager(cert, key))
     }
 
+    /** Exporta el PKCS#12 sin cifrar en memoria para incluirlo en un [com.universalremote.core.security.PortableKeyBundle]. */
+    @Synchronized
+    fun exportRawBytes(): ByteArray {
+        load()
+        val file = File(context.filesDir, FILE_NAME)
+        return vault.readEncryptedFile(file) ?: error("Identidad Android TV no encontrada")
+    }
+
+    /** Importa un PKCS#12 validado y lo persiste cifrado con [SecretVault], conservando emparejamientos previos. */
+    @Synchronized
+    fun importRawBytes(pkcs12Bytes: ByteArray) {
+        val parsed = readBytes(pkcs12Bytes) ?: throw IllegalArgumentException("PKCS#12 de Android TV inválido")
+        val file = File(context.filesDir, FILE_NAME)
+        vault.writeEncryptedFile(file, pkcs12Bytes)
+        cached = parsed
+    }
+
     @Synchronized
     private fun load(): Pair<X509Certificate, PrivateKey> {
         cached?.let { return it }
         val file = File(context.filesDir, FILE_NAME)
-        val loaded = runCatching { if (file.exists()) read(file) else null }.getOrNull() ?: generate(file)
+        val loaded = runCatching { vault.readEncryptedFile(file)?.let(::readBytes) }.getOrNull() ?: generate(file)
         cached = loaded
         return loaded
     }
 
-    private fun read(file: File): Pair<X509Certificate, PrivateKey>? {
-        val store = KeyStore.getInstance(STORE_TYPE).apply { file.inputStream().use { load(it, PASSWORD) } }
+    private fun readBytes(bytes: ByteArray): Pair<X509Certificate, PrivateKey>? {
+        val store = KeyStore.getInstance(STORE_TYPE).apply { ByteArrayInputStream(bytes).use { load(it, PASSWORD) } }
         val cert = store.getCertificate(ALIAS) as? X509Certificate ?: return null
         val key = store.getKey(ALIAS, PASSWORD) as? PrivateKey ?: return null
         return cert to key
@@ -76,12 +96,11 @@ class AndroidTvClientIdentity @Inject constructor(
             load(null, null)
             setKeyEntry(ALIAS, keyPair.private, PASSWORD, arrayOf(cert))
         }
-        val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-        tmp.outputStream().use { store.store(it, PASSWORD) }
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            tmp.renameTo(file)
+        val raw = ByteArrayOutputStream().use { out ->
+            store.store(out, PASSWORD)
+            out.toByteArray()
         }
+        vault.writeEncryptedFile(file, raw)
         return cert to keyPair.private
     }
 

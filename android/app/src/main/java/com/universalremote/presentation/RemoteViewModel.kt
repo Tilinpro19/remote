@@ -9,11 +9,13 @@ import com.universalremote.domain.macro.MacroRecorder
 import com.universalremote.domain.manager.ControllerEvent
 import com.universalremote.domain.manager.RemoteControllerManager
 import com.universalremote.domain.model.DeviceKind
+import com.universalremote.domain.model.DeviceMatcher
 import com.universalremote.domain.model.DeviceProfile
 import com.universalremote.domain.model.DeviceTransport
 import com.universalremote.domain.model.DiscoveredDevice
 import com.universalremote.domain.model.IrCodeset
 import com.universalremote.domain.model.IrDeviceCategory
+import com.universalremote.domain.model.MacAddress
 import com.universalremote.domain.model.RemoteCommand
 import com.universalremote.domain.model.RemoteError
 import com.universalremote.domain.repository.DeviceRepository
@@ -222,19 +224,17 @@ class RemoteViewModel @Inject constructor(
         }
     }
 
-    /** Un equipo guardado reaparece con el mismo nombre y tipo en otra IP: se actualiza su perfil. */
+    /** Un equipo guardado reaparece (p. ej. tras DHCP): empareja por MAC, serial/UUID o nombre. */
     private suspend fun relocateSavedDevices(found: List<DiscoveredDevice>) {
         val saved = deviceRepository.observeDevices().first()
-        val unmatched = found.filter { d -> d.kind != null && saved.none { it.kind == d.kind && it.lanHost == d.host } }
-        for (device in unmatched) {
-            val kind = device.kind ?: continue
-            val sameKind = saved.filter { it.kind == kind && it.lanHost != null }
-            val match = sameKind.singleOrNull { it.name.equals(device.name, ignoreCase = true) }
-                // Alta manual ("Android TV (IP)"): sólo si es inequívoco, un único candidato de cada lado.
-                ?: sameKind.singleOrNull { it.name.endsWith("(${it.lanHost})") }
-                    ?.takeIf { unmatched.count { d -> d.kind == kind } == 1 && found.none { d -> d.host == it.lanHost } }
-                ?: continue
-            manager.relocate(match.id, device.host)
+        for (device in found) {
+            if (device.kind == null) continue
+            val match = DeviceMatcher.findMatch(device, saved, found) ?: continue
+            val discoveredMac = device.macAddress?.let(MacAddress::parse)
+            val discoveredSerial = device.serialNumber ?: DeviceMatcher.extractStableIds(device).firstOrNull()
+            if (match.lanHost != device.host || (match.macAddress == null && discoveredMac != null) || (match.serialNumber == null && discoveredSerial != null)) {
+                manager.relocate(match.id, device.host, discoveredMac, discoveredSerial)
+            }
         }
     }
 
@@ -249,16 +249,17 @@ class RemoteViewModel @Inject constructor(
             .distinctBy { "${it.kind}|${it.name.lowercase()}" }
     }
 
-    /** Persiste un equipo descubierto (o reutiliza el perfil existente del mismo host) y lo activa. */
+    /** Persiste un equipo descubierto (o reutiliza el perfil existente por MAC/UUID/host) y lo activa. */
     fun addDiscoveredDevice(device: DiscoveredDevice) = launchCatching {
         val kind = device.kind ?: throw RemoteError.UnsupportedDevice("desconocido (${device.host})")
         val port = device.port ?: kind.defaultControlPort ?: throw RemoteError.UnsupportedDevice(kind.name)
         val saved = deviceRepository.observeDevices().first()
-        val existing = saved.firstOrNull { it.kind == kind && it.lanHost == device.host }
-            ?: saved.firstOrNull { it.kind == kind && it.lanHost != null && it.name.equals(device.name, ignoreCase = true) }
+        val discoveredMac = device.macAddress?.let(MacAddress::parse)
+        val discoveredSerial = device.serialNumber ?: DeviceMatcher.extractStableIds(device).firstOrNull()
+        val existing = DeviceMatcher.findMatch(device, saved)
         if (existing != null) {
-            // Mismo TV con otra IP: se actualiza el perfil en lugar de duplicarlo.
-            if (existing.lanHost != device.host) manager.relocate(existing.id, device.host)
+            // Mismo TV con otra IP: se actualiza el perfil preservando pairingToken y cert SHA-256.
+            manager.relocate(existing.id, device.host, discoveredMac, discoveredSerial)
             manager.selectDevice(existing.id)
             return@launchCatching
         }
@@ -266,7 +267,9 @@ class RemoteViewModel @Inject constructor(
             name = device.name,
             kind = kind,
             transport = DeviceTransport.Lan(device.host, port),
+            macAddress = discoveredMac,
             model = device.model,
+            serialNumber = discoveredSerial,
         )
         manager.addAndSelect(profile)
         stopDiscovery()

@@ -4,10 +4,16 @@
         <exclude domain="database" path="remote.db" />
         <exclude domain="database" path="remote.db-wal" />
         <exclude domain="database" path="remote.db-shm" />
+        <exclude domain="file" path="atv_client_identity.p12" />
+        <exclude domain="file" path="adb_key.pk8" />
+        <exclude domain="file" path="client_installation_id" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="remote.db" />
         <exclude domain="database" path="remote.db-wal" />
         <exclude domain="database" path="remote.db-shm" />
+        <exclude domain="file" path="atv_client_identity.p12" />
+        <exclude domain="file" path="adb_key.pk8" />
+        <exclude domain="file" path="client_installation_id" />
     </device-transfer>
 </data-extraction-rules>
